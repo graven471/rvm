@@ -1,0 +1,49 @@
+# rvm | C++23 | clang-format 23
+BasedOnStyle: LLVM
+Standard: c++23
+ColumnLimit: 120
+IndentWidth: 4
+ContinuationIndentWidth: 4
+TabWidth: 4
+UseTab: Never
+NamespaceIndentation: None
+AccessModifierOffset: -4
+
+# Types and templates
+DerivePointerAlignment: false
+PointerAlignment: Left
+ReferenceAlignment: Left
+BreakTemplateDeclarations: Yes
+SpaceAfterTemplateKeyword: false
+RequiresClausePosition: OwnLine
+AlignConsecutiveDeclarations: Consecutive
+AlignConsecutiveAssignments: Consecutive
+
+# Control flow and opcode dispatch
+BreakBeforeBraces: Attach
+IndentCaseLabels: true
+AllowShortCaseLabelsOnASingleLine: true
+AlignConsecutiveShortCaseStatements:
+  Enabled: true
+AllowShortFunctionsOnASingleLine: InlineOnly
+AllowShortIfStatementsOnASingleLine: Never
+AllowShortLoopsOnASingleLine: false
+
+# Keep short calls compact and spread long ones vertically.
+PenaltyReturnTypeOnItsOwnLine: 1000
+AllowAllArgumentsOnNextLine: false
+AllowAllParametersOfDeclarationOnNextLine: false
+PackArguments:
+  BinPack: OnePerLine
+PackParameters:
+  BinPack: OnePerLine
+BreakAfterOpenBracketFunction: true
+BreakBeforeCloseBracketFunction: true
+PackConstructorInitializers: CurrentLine
+ConstructorInitializerIndentWidth: 4
+
+# Keep project and system include groups separate.
+IncludeBlocks: Preserve
+SortIncludes: CaseSensitive
+FixNamespaceComments: true
+MaxEmptyLinesToKeep: 1

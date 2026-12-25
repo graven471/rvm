@@ -1,0 +1,14 @@
+{
+  "lsp": {
+    "clangd": {
+      "binary": {
+        "path": "/usr/bin/clangd",
+        "arguments": [
+          "--compile-commands-dir=/home/graven/dev/cpp/rvm/build/debug",
+          "--query-driver=/usr/bin/clang++",
+          "--background-index",
+        ],
+      },
+    },
+  },
+}
