@@ -19,6 +19,11 @@ concept ReadableInteger =
 template<std::endian E>
 concept ValidEndian = E == std::endian::little || E == std::endian::big;
 
+template<typename T>
+concept RawReadable =
+    std::is_trivially_copyable_v<T> && std::default_initializable<T> && std::same_as<T, std::remove_cv_t<T>> &&
+    !std::is_pointer_v<T> && !std::is_array_v<T> && !std::same_as<T, bool>;
+
 class Reader {
 public:
     // constructors
@@ -33,11 +38,9 @@ public:
     template<ReadableInteger T, std::endian E = std::endian::little>
         requires ValidEndian<E>
     [[nodiscard]] constexpr T read_unchecked() noexcept {
-        const usize len = sizeof(T);
-
         T value;
-        std::memcpy(&value, _data.subspan(_pos, len).data(), len);
-        _pos += len;
+        std::memcpy(&value, _data.subspan(_pos, sizeof(T)).data(), sizeof(T));
+        _pos += sizeof(T);
 
         if constexpr (E != std::endian::native)
             value = std::byteswap(value);
@@ -49,9 +52,7 @@ public:
         requires ValidEndian<E>
     [[nodiscard("this may return nullopt use unchecked version if you wanna discard error")]]
     constexpr auto read_checked() noexcept -> std::optional<T> {
-        const usize len = sizeof(T);
-
-        if (_pos + len > _data.size()) [[unlikely]]
+        if (sizeof(T) > _data.size() - _pos) [[unlikely]]
             return std::nullopt;
 
         return read_unchecked<T, E>();
@@ -59,8 +60,8 @@ public:
 
     // (todo): fix this when clang supports static reflection walk through T check padding and all
     // and give compile time error LLVM please add reflection :(
-    template<typename T>
-        requires(std::is_trivially_copyable_v<T> && std::default_initializable<T>)
+
+    template<RawReadable T>
     [[nodiscard]] constexpr T read_raw_unchecked() noexcept {
         const usize len = sizeof(T);
         T           value;
@@ -70,8 +71,7 @@ public:
         return value;
     }
 
-    template<typename T>
-        requires(std::is_trivially_copyable_v<T> && std::default_initializable<T>)
+    template<RawReadable T>
     [[nodiscard]] constexpr std::optional<T> read_raw_checked() noexcept {
         const usize len = sizeof(T);
 

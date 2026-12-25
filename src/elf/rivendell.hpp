@@ -35,7 +35,7 @@ struct Elf64_Ehdr {
 };
 
 static_assert(sizeof(Elf64_Ehdr) == ELF64_HDR_SIZE);
-static_assert(std::is_trivially_copyable_v<Elf64_Ehdr>);
+static_assert(std::is_trivially_copyable_v<Elf64_Ehdr> && std::is_standard_layout_v<Elf64_Ehdr>);
 
 class Image {
 public:
