@@ -103,7 +103,7 @@ struct Elf64_Ehdr
   Elf64_Half e_shstrndx{}; /* Section name string table index */
 
   [[nodiscard]] constexpr ElfClass elf_class() const noexcept { return static_cast<ElfClass>(e_ident[EI_CLASS]); }
-  [[nodiscard]] constexpr ElfData elf_data() const noexcept { return static_cast<ElfData>(e_ident[EI_DATA]); }
+  [[nodiscard]] constexpr ElfData elf_endianness() const noexcept { return static_cast<ElfData>(e_ident[EI_DATA]); }
   [[nodiscard]] constexpr ElfOsAbi elf_os_abi() const noexcept { return static_cast<ElfOsAbi>(e_ident[EI_OSABI]); }
   [[nodiscard]] constexpr u8 elf_version() const noexcept { return e_ident[EI_VERSION]; }
 };

@@ -5,12 +5,16 @@
 
 i32 main()
 {
-  auto result = rvm::Image::load("build/debug/rvm");
+  auto image = rvm::Image::load("build/debug/rvm");
 
-  if (!result) {
-    std::println(stderr, "{}", result.error());
+  if (!image) {
+    std::println(stderr, "{}", image.error());
     return 1;
   }
 
-  std::println("{}", rvm::banner());
+  auto header = image->header();
+
+  std::println("machine = {}, version = {}", header.e_machine, header.elf_version());
+
+  image->sections();
 }

@@ -1,19 +1,20 @@
 #include "rivendell.hpp"
-#include "elf/reader.hpp"
+#include "core/mapping.hpp"
+#include "core/reader.hpp"
 #include "error.hpp"
 #include "types.hpp"
 #include <array>
 #include <bit>
+#include <cassert>
+#include <exception>
 #include <expected>
-#include <experimental/scope>
+#include <print>
 #include <span>
 #include <sys/mman.h>
 #include <unistd.h>
 #include <utility>
 
 namespace rvm {
-
-using std::experimental::scope_exit;
 
 Result<Image::Metadata> Image::validate(std::span<const u8> data) noexcept
 {
@@ -90,39 +91,115 @@ Result<Image::Metadata> Image::validate(std::span<const u8> data) noexcept
     .sh_off = sh_off,
     .ph_num = ph_num,
     .sh_num = sh_num,
+    .e_shstrndx = shstrndx,
   };
 }
 
 Result<Image> Image::load(const std::string &file_name) noexcept
 {
-  // NOLINTNEXTLINE(readability-identifier-length,cppcoreguidelines-pro-type-vararg)
-  i32 fd = open(file_name.c_str(), O_RDONLY);
+  auto mapping = Mapping::create(file_name);
+  if (!mapping) { return std::unexpected(mapping.error()); }
 
-  if (fd == -1) [[unlikely]] { return fail(ErrorCode::FileOpenFailed); }
-
-  auto close_guard = scope_exit([fd] -> void { close(fd); });
-
-  struct stat stat{};
-
-  if (fstat(fd, &stat) != 0) [[unlikely]] { return fail(ErrorCode::InternalError, "stat() error"); }
-
-  auto file_len = static_cast<usize>(stat.st_size);
-  void *ptr = mmap(nullptr, file_len, PROT_READ, MAP_PRIVATE, fd, 0);
-
-  if (ptr == MAP_FAILED) [[unlikely]] {
-    /* "mmap failed" is < 15 bytes so no heap allocation less chance to throw :) */
-    return fail(ErrorCode::AllocationFailed, "mmap failed");
-  }
-
-  auto mmap_guard = scope_exit([ptr, file_len] -> void { munmap(ptr, file_len); });
-
-  std::span<const u8> view{ static_cast<const u8 *>(ptr), file_len };
-
-  auto metadata = validate(view);
+  auto metadata = validate(mapping->view());
   if (!metadata) { return std::unexpected(metadata.error()); }
 
-  mmap_guard.release();
-  return Image(view, *metadata);
+  return Image(std::move(*mapping), *metadata);
+}
+
+[[nodiscard]] Elf64_Ehdr Image::header() const noexcept
+{
+  const auto order = _metadata.order;
+  Reader reader{ _mapping.view() };
+
+  return Elf64_Ehdr{
+    .e_ident = reader.read_raw_unchecked<std::array<u8, EI_NIDENT>>(),
+    .e_type = static_cast<ElfType>(reader.read_unchecked<Elf64_Half>(order)),
+    .e_machine = reader.read_unchecked<u16>(order),
+    .e_version = reader.read_unchecked<Elf64_Word>(order),
+    .e_entry = reader.read_unchecked<Elf64_Addr>(order),
+    .e_phoff = reader.read_unchecked<Elf64_Off>(order),
+    .e_shoff = reader.read_unchecked<Elf64_Off>(order),
+    .e_flags = reader.read_unchecked<u32>(order),
+    .e_ehsize = reader.read_unchecked<Elf64_Half>(order),
+    .e_phentsize = reader.read_unchecked<Elf64_Half>(order),
+    .e_phnum = reader.read_unchecked<Elf64_Half>(order),
+    .e_shentsize = reader.read_unchecked<Elf64_Half>(order),
+    .e_shnum = reader.read_unchecked<Elf64_Half>(order),
+    .e_shstrndx = reader.read_unchecked<Elf64_Half>(order),
+  };
+}
+
+[[nodiscard]] Elf64_Shdr Image::read_section_header(usize index) const noexcept
+{
+  assert(index < _metadata.sh_num);
+  const auto order = _metadata.order;
+
+  /* sh_off is the starting offset of section header in file view */
+  auto view =
+    _mapping.view().subspan(_metadata.sh_off + (index * ELF64_SECTION_HEADER_SIZE), ELF64_SECTION_HEADER_SIZE);
+
+  Reader reader{ view };
+
+  return Elf64_Shdr{
+    .sh_name = reader.read_unchecked<Elf64_Word>(order),
+    .sh_type = static_cast<ElfSectionType>(reader.read_unchecked<Elf64_Word>(order)),
+    .sh_flags = reader.read_unchecked<Elf64_Xword>(order),
+    .sh_addr = reader.read_unchecked<Elf64_Addr>(order),
+    .sh_offset = reader.read_unchecked<Elf64_Off>(order),
+    .sh_size = reader.read_unchecked<Elf64_Xword>(order),
+    .sh_link = reader.read_unchecked<Elf64_Word>(order),
+    .sh_info = reader.read_unchecked<Elf64_Word>(order),
+    .sh_addralign = reader.read_unchecked<Elf64_Xword>(order),
+    .sh_entsize = reader.read_unchecked<Elf64_Xword>(order),
+  };
+}
+
+/* (todo): parse and cache this in validate() */
+[[nodiscard]] std::string_view Image::read_string_table(const Elf64_Shdr &string_hdr) const noexcept
+{
+  assert(string_hdr.sh_type == ElfSectionType::STRTAB);
+  if (_metadata.e_shstrndx == 0) { return "CAFEBABE"; }
+
+  if (string_hdr.sh_offset > _mapping.len() || string_hdr.sh_size > _mapping.len() - string_hdr.sh_offset) {
+    return "CAFEBABE";
+  }
+
+  auto data = _mapping.view().subspan(string_hdr.sh_offset, string_hdr.sh_size);
+
+  // NOLINTNEXTLINE(cppcoreguidelines-pro-type-reinterpret-cast)
+  return std::string_view{ reinterpret_cast<const char *>(data.data()), data.size() };
+}
+
+void Image::sections() const noexcept
+{
+  auto view = _mapping.view();
+
+  Elf64_Shdr string_header = read_section_header(_metadata.e_shstrndx);
+  std::string_view string_table = read_string_table(string_header);
+
+  if (string_table == "CAFEBABE") { std::terminate(); }
+
+  for (usize i = 0; i < _metadata.sh_num; ++i) {
+    auto header = read_section_header(i);
+
+    if (header.sh_type != ElfSectionType::NOBITS
+        && (header.sh_offset > view.size() || header.sh_size > view.size() - header.sh_offset)) {
+      // return error
+      std::terminate();
+    }
+
+    auto name = string_table.substr(header.sh_name);
+
+    Section sec = {
+      .index = i,
+      .name = name.substr(0, name.find('\0')),
+      .header = header,
+      .data = header.sh_type == ElfSectionType::NOBITS ? std::span<const u8>{}
+                                                       : view.subspan(header.sh_offset, header.sh_size),
+    };
+
+    std::println("name = {}, attrs = {}", sec.name, sec.header.sh_flags);
+  }
 }
 
 };// namespace rvm
