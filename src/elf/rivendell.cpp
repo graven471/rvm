@@ -15,7 +15,7 @@ namespace rvm {
 
 using std::experimental::scope_exit;
 
-Result<> Image::validate(std::span<const u8> data) noexcept
+Result<Image::Metadata> Image::validate(std::span<const u8> data) noexcept
 {
   if (data.size() < ELF64_HDR_SIZE) { return fail(ErrorCode::InvalidElf); }
 
@@ -56,6 +56,7 @@ Result<> Image::validate(std::span<const u8> data) noexcept
 
   if (reader.read_unchecked<Elf64_Half>(order) != ELF64_HDR_SIZE) { return fail(ErrorCode::InvalidElfHeaderSize); }
 
+  /* size of the each program header */
   const auto phent_size = reader.read_unchecked<Elf64_Half>(order);
   if (phent_size != 0 && phent_size != ELF64_PHDR_SIZE) { return fail(ErrorCode::InvalidProgramHeaderSize); }
 
@@ -66,6 +67,7 @@ Result<> Image::validate(std::span<const u8> data) noexcept
     return fail(ErrorCode::InvalidProgramHeaderOffset);
   }
 
+  /* size of the each section header */
   const auto sh_entsize = reader.read_unchecked<Elf64_Half>(order);
   if (sh_off != 0 && sh_entsize != ELF64_SECTION_HEADER_SIZE) { return fail(ErrorCode::InvalidSectionHeaderSize); }
 
@@ -82,7 +84,13 @@ Result<> Image::validate(std::span<const u8> data) noexcept
     return fail(ErrorCode::InvalidSectionNameIndex);
   }
 
-  return {};
+  return Metadata{
+    .order = order,
+    .ph_off = ph_off,
+    .sh_off = sh_off,
+    .ph_num = ph_num,
+    .sh_num = sh_num,
+  };
 }
 
 Result<Image> Image::load(const std::string &file_name) noexcept
@@ -110,11 +118,11 @@ Result<Image> Image::load(const std::string &file_name) noexcept
 
   std::span<const u8> view{ static_cast<const u8 *>(ptr), file_len };
 
-  auto result = validate(view);
-  if (!result) { return std::unexpected(result.error()); }
+  auto metadata = validate(view);
+  if (!metadata) { return std::unexpected(metadata.error()); }
 
   mmap_guard.release();
-  return Image(file_len, ptr, view);
+  return Image(view, *metadata);
 }
 
 };// namespace rvm

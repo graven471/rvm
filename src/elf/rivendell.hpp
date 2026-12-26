@@ -18,42 +18,55 @@ class Image
 public:
   [[nodiscard]] static Result<Image> load(const std::string &file_name) noexcept;
 
-  // non-copyable
+  // I hate c++ copy semantics passionately
   Image(const Image &) = delete;
-  Image operator=(const Image &) = delete;
+  Image &operator=(const Image &) = delete;
 
-  Image(Image &&other) noexcept
-    : _ptr(std::exchange(other._ptr, nullptr)), _file_len(std::exchange(other._file_len, 0)),
-      _data(std::exchange(other._data, {})), _order(std::exchange(other._order, std::endian::native)) {};
+  Image(Image &&other) noexcept : _data(std::exchange(other._data, {})), _metadata(std::exchange(other._metadata, {}))
+  {}
 
   Image &operator=(Image &&other) noexcept
   {
     if (this != &other) {
-      if (this->_ptr != nullptr) { munmap(this->_ptr, this->_file_len); }
-      _ptr = std::exchange(other._ptr, nullptr);
-      _file_len = std::exchange(other._file_len, 0);
+
+      if (!_data.empty()) {
+        // munmap takes void*; we own this mapping
+        // NOLINTNEXTLINE(cppcoreguidelines-pro-type-const-cast)
+        munmap(const_cast<u8 *>(_data.data()), _data.size());
+      }
+
       _data = std::exchange(other._data, {});
-      _order = std::exchange(other._order, std::endian::native);
+      _metadata = std::exchange(other._metadata, {});
     }
 
     return *this;
-  };
+  }
 
   ~Image()
   {
-    if (_ptr != nullptr) { munmap(_ptr, _file_len); }
+    if (!_data.empty()) {
+      // munmap takes void*; we own this mapping
+      // NOLINTNEXTLINE(cppcoreguidelines-pro-type-const-cast)
+      munmap(const_cast<u8 *>(_data.data()), _data.size());
+    }
   }
 
 private:
-  Image(usize file_len, void *ptr, std::span<const u8> view, std::endian order = std::endian::little) noexcept
-    : _ptr(ptr), _file_len(file_len), _data(view), _order(order) {};
+  struct Metadata
+  {
+    std::endian order{ std::endian::native };
+    u64 ph_off{};
+    u64 sh_off{};
+    u64 ph_num{};
+    u64 sh_num{};
+  };
 
-  static Result<> validate(std::span<const u8> data) noexcept;
+  Image(std::span<const u8> view, Metadata metadata) noexcept : _data(view), _metadata(metadata) {}
 
-  void *_ptr{ nullptr };
-  usize _file_len{};
+  static Result<Metadata> validate(std::span<const u8> data) noexcept;
+
   std::span<const u8> _data;
-  std::endian _order{ std::endian::native };
+  Metadata _metadata{};
 
   friend struct ImageTestAccess;
 };
