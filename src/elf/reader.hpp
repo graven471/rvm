@@ -2,6 +2,7 @@
 
 #include "common.hpp"
 #include <bit>
+#include <cassert>
 #include <concepts>
 #include <cstddef>
 #include <cstring>
@@ -14,90 +15,107 @@ namespace rvm {
 
 template<typename T>
 concept ReadableInteger =
-    std::is_integral_v<T> && !std::same_as<std::remove_cv_t<T>, bool> && std::same_as<T, std::remove_cv_t<T>>;
+  std::is_integral_v<T> && !std::same_as<std::remove_cv_t<T>, bool> && std::same_as<T, std::remove_cv_t<T>>;
 
 template<std::endian E>
 concept ValidEndian = E == std::endian::little || E == std::endian::big;
 
 template<typename T>
 concept RawReadable =
-    std::is_trivially_copyable_v<T> && std::default_initializable<T> && std::same_as<T, std::remove_cv_t<T>> &&
-    !std::is_pointer_v<T> && !std::is_array_v<T> && !std::same_as<T, bool>;
+  std::is_trivially_copyable_v<T> && std::default_initializable<T> && std::same_as<T, std::remove_cv_t<T>>
+  && !std::is_pointer_v<T> && !std::is_array_v<T> && !std::same_as<T, bool>;
 
-class Reader {
+class Reader
+{
 public:
-    // constructors
-    explicit Reader(std::span<const std::byte> data) noexcept : _data{data} {};
-    explicit Reader(std::span<const u8> data) noexcept : Reader{std::as_bytes(data)} {}
-    Reader(const u8* ptr, usize len) noexcept : Reader{std::as_bytes(std::span{ptr, len})} {};
-    Reader(const std::byte* ptr, usize len) noexcept : Reader{std::span{ptr, len}} {};
+  // constructors
+  explicit Reader(std::span<const std::byte> data) noexcept : _data{ data } {};
+  explicit Reader(std::span<const u8> data) noexcept : Reader{ std::as_bytes(data) } {}
+  Reader(const u8 *ptr, usize len) noexcept : Reader{ std::as_bytes(std::span{ ptr, len }) } {};
+  Reader(const std::byte *ptr, usize len) noexcept : Reader{ std::span{ ptr, len } } {};
 
-    [[nodiscard]] constexpr usize            pos() const noexcept { return _pos; }
-    [[nodiscard]] constexpr const std::byte* data() const noexcept { return _data.data(); }
+  [[nodiscard]] constexpr usize pos() const noexcept { return _pos; }
+  [[nodiscard]] constexpr const std::byte *data() const noexcept { return _data.data(); }
 
-    template<ReadableInteger T, std::endian E = std::endian::little>
-        requires ValidEndian<E>
-    [[nodiscard]] constexpr T read_unchecked() noexcept {
-        T value;
-        std::memcpy(&value, _data.subspan(_pos, sizeof(T)).data(), sizeof(T));
-        _pos += sizeof(T);
+  constexpr void skip(usize bytes) noexcept
+  {
+    assert(bytes <= _data.size() - _pos);
+    _pos += bytes;
+  }
 
-        if constexpr (E != std::endian::native)
-            value = std::byteswap(value);
+  template<ReadableInteger T, std::endian E = std::endian::little>
+    requires ValidEndian<E>
+  [[nodiscard]] constexpr T read_unchecked() noexcept
+  {
+    T value;
+    std::memcpy(&value, _data.subspan(_pos, sizeof(T)).data(), sizeof(T));
+    _pos += sizeof(T);
 
-        return value;
-    }
+    if constexpr (E != std::endian::native) { value = std::byteswap(value); }
 
-    template<ReadableInteger T, std::endian E = std::endian::little>
-        requires ValidEndian<E>
-    [[nodiscard("this may return nullopt use unchecked version if you wanna discard error")]]
-    constexpr auto read_checked() noexcept -> std::optional<T> {
-        if (sizeof(T) > _data.size() - _pos) [[unlikely]]
-            return std::nullopt;
+    return value;
+  }
 
-        return read_unchecked<T, E>();
-    }
+  template<ReadableInteger T, std::endian E = std::endian::little>
+    requires ValidEndian<E>
+  [[nodiscard("this may return nullopt use unchecked version if you wanna discard error")]]
+  constexpr auto read_checked() noexcept -> std::optional<T>
+  {
+    if (sizeof(T) > _data.size() - _pos) [[unlikely]] { return std::nullopt; }
 
-    // (todo): fix this when clang supports static reflection walk through T check padding and all
-    // and give compile time error LLVM please add reflection :(
+    return read_unchecked<T, E>();
+  }
 
-    template<RawReadable T>
-    [[nodiscard]] constexpr T read_raw_unchecked() noexcept {
-        const usize len = sizeof(T);
-        T           value;
+  template<ReadableInteger T> [[nodiscard]] constexpr std::optional<T> read_checked(std::endian order) noexcept
+  {
+    const auto value = read_checked<T, std::endian::native>();
+    return order == std::endian::native ? value : std::byteswap(value);
+  }
 
-        std::memcpy(&value, _data.subspan(_pos, len).data(), len);
-        _pos += len;
-        return value;
-    }
+  template<ReadableInteger T> [[nodiscard]] constexpr T read_unchecked(std::endian order) noexcept
+  {
+    const auto value = read_unchecked<T, std::endian::native>();
+    return order == std::endian::native ? value : std::byteswap(value);
+  }
 
-    template<RawReadable T>
-    [[nodiscard]] constexpr std::optional<T> read_raw_checked() noexcept {
-        const usize len = sizeof(T);
+  // (todo): fix this when clang supports static reflection walk through T check padding and all
+  // and give compile time error LLVM please add reflection :(
 
-        if (_pos + len > _data.size()) [[unlikely]]
-            return std::nullopt;
+  template<RawReadable T> [[nodiscard]] constexpr T read_raw_unchecked() noexcept
+  {
+    const usize len = sizeof(T);
+    T value;
 
-        return read_raw_unchecked<T>();
-    }
+    std::memcpy(&value, _data.subspan(_pos, len).data(), len);
+    _pos += len;
+    return value;
+  }
+
+  template<RawReadable T> [[nodiscard]] constexpr std::optional<T> read_raw_checked() noexcept
+  {
+    const usize len = sizeof(T);
+
+    if (_pos + len > _data.size()) [[unlikely]] { return std::nullopt; }
+
+    return read_raw_unchecked<T>();
+  }
 
 private:
-    std::span<const std::byte> _data{};
-    usize                      _pos{};
+  std::span<const std::byte> _data;
+  usize _pos{};
 };
 
-} // namespace rvm
+static_assert(std::is_nothrow_move_constructible_v<Reader>);
 
-template<>
-struct std::formatter<rvm::Reader> {
-    constexpr auto parse(std::format_parse_context& ctx) { return ctx.begin(); }
+}// namespace rvm
 
-    auto format(const rvm::Reader& reader, std::format_context& ctx) const {
-        return std::format_to(
-            ctx.out(),
-            "Reader{{ pos: {}, ptr: {} }}",
-            reader.pos(),
-            static_cast<const void*>(reader.data())
-        );
-    }
+template<> struct std::formatter<rvm::Reader>
+{
+  constexpr auto parse(std::format_parse_context &ctx) { return ctx.begin(); }
+
+  auto format(const rvm::Reader &reader, std::format_context &ctx) const
+  {
+    return std::format_to(
+      ctx.out(), "Reader{{ pos: {}, ptr: {} }}", reader.pos(), static_cast<const void *>(reader.data()));
+  }
 };

@@ -3,13 +3,14 @@
 #include "elf/rivendell.hpp"
 #include <print>
 
-i32 main() {
-    auto result = rvm::Image::load("build/debug/rvm");
+i32 main()
+{
+  auto result = rvm::Image::load("build/debug/rvm");
 
-    if (!result) {
-        std::println(stderr, "{}", result.error());
-        return 1;
-    }
+  if (!result) {
+    std::println(stderr, "{}", result.error());
+    return 1;
+  }
 
-    std::println("{}", rvm::banner());
+  std::println("{}", rvm::banner());
 }

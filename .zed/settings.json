@@ -5,6 +5,7 @@
         "path": "/usr/bin/clangd",
         "arguments": [
           "--compile-commands-dir=/home/graven/dev/cpp/rvm/build/debug",
+          "--clang-tidy",
           "--query-driver=/usr/bin/clang++",
           "--background-index",
         ],

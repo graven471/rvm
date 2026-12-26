@@ -5,6 +5,8 @@ option(RVM_TESTS "Build Catch2 tests" OFF)
 option(RVM_BENCHMARKS "Build Google Benchmark suite" OFF)
 option(RVM_SANITIZE "Enable ASan and UBSan" OFF)
 
+set(CMAKE_CXX_EXTENSIONS OFF)
+
 find_program(CCACHE_PROGRAM ccache)
 if(CCACHE_PROGRAM AND NOT DEFINED CMAKE_CXX_COMPILER_LAUNCHER)
   set(CMAKE_CXX_COMPILER_LAUNCHER "${CCACHE_PROGRAM}")
@@ -37,13 +39,18 @@ add_test(NAME smoke COMMAND rvm)
 set_tests_properties(smoke PROPERTIES PASS_REGULAR_EXPRESSION "rvm starter")
 
 include(FetchContent)
+set(FETCHCONTENT_QUIET OFF)
 if(RVM_TESTS)
   FetchContent_Declare(Catch2
         URL https://codeload.github.com/catchorg/Catch2/tar.gz/refs/tags/v3.8.1
-        URL_HASH SHA256=18b3f70ac80fccc340d8c6ff0f339b2ae64944782f8d2fca2bd705cf47cadb79)
+        URL_HASH SHA256=18b3f70ac80fccc340d8c6ff0f339b2ae64944782f8d2fca2bd705cf47cadb79
+        GIT_PROGRESS TRUE)
   FetchContent_MakeAvailable(Catch2)
-  add_executable(rvm_tests tests/core.cpp)
+  add_executable(rvm_tests
+      tests/elf.cpp
+  )
   target_link_libraries(rvm_tests PRIVATE rvm_core Catch2::Catch2WithMain)
+  target_compile_options(rvm_tests PRIVATE -Wno-c2y-extensions)
   rvm_target(rvm_tests)
   include("${catch2_SOURCE_DIR}/extras/Catch.cmake")
   catch_discover_tests(rvm_tests)
