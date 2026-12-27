@@ -229,11 +229,43 @@ struct Elf64_Sym
 
 static_assert(sizeof(Elf64_Sym) == ELF64_SYM_SIZE);
 
+enum class ElfSegmentType : Elf64_Word {
+  PT_NULL = 0x00000000,
+  PT_LOAD = 0x00000001,
+  PT_DYNAMIC = 0x00000002,
+  PT_INTERP = 0x00000003,
+  PT_NOTE = 0x00000004,
+  PT_SHLIB = 0x00000005,
+  PT_PHDR = 0x00000006,
+  PT_TLS = 0x00000007,
+
+  // OS-specific
+  PT_LOOS = 0x60000000,
+  PT_GNU_EH_FRAME = 0x6474E550,
+  PT_GNU_STACK = 0x6474E551,
+  PT_GNU_RELRO = 0x6474E552,
+  PT_GNU_PROPERTY = 0x6474E553,
+  PT_GNU_SFRAME = 0x6474E554,
+
+  // Solaris
+  PT_LOSUNW = 0x6FFFFFFA,
+  PT_SUNWBSS = 0x6FFFFFFA,
+  PT_SUNWSTACK = 0x6FFFFFFB,
+  PT_HISUNW = 0x6FFFFFFF,
+  PT_HIOS = 0x6FFFFFFF,
+
+  // Processor-specific
+  PT_LOPROC = 0x70000000,
+  PT_HIPROC = 0x7FFFFFFF,
+};
+
+static_assert(sizeof(ElfSegmentType) == 4);
+
 constexpr usize ELF64_PHDR_SIZE = 56;
 
 struct Elf64_Phdr
 {
-  Elf64_Word p_type; /* Type of segment */
+  ElfSegmentType p_type; /* Type of segment */
   Elf64_Word p_flags; /* Segment attributes */
   Elf64_Off p_offset; /* Offset in file */
   Elf64_Addr p_vaddr; /* Virtual address in memory */

@@ -42,7 +42,7 @@ public:
 
   [[nodiscard]] static Result<Mapping> create(const std::string &file_name) noexcept
   {
-    // NOLINTNEXTLINE(readability-identifier-length,cppcoreguidelines-pro-type-vararg)
+    // NOLINTNEXTLINE(cppcoreguidelines-pro-type-vararg)
     i32 descriptor = open(file_name.c_str(), O_RDONLY);
     if (descriptor == -1) { return fail(ErrorCode::FileOpenFailed); }
 
@@ -63,8 +63,8 @@ public:
 
   [[nodiscard]] constexpr usize len() const noexcept { return _len; }
 
-  [[nodiscard]] constexpr std::span<const u8> view() const noexcept
-  { return std::span{ static_cast<const u8 *>(_ptr), _len }; }
+  [[nodiscard]] std::span<const u8> view() const & noexcept { return { static_cast<const u8 *>(_ptr), _len }; }
+  [[nodiscard]] std::span<const u8> view() const && = delete;
 
   ~Mapping()
   {

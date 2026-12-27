@@ -104,10 +104,7 @@ public:
 
   template<RawReadable T> [[nodiscard]] constexpr std::optional<T> read_raw_checked() noexcept
   {
-    const usize len = sizeof(T);
-
-    if (_pos + len > _data.size()) [[unlikely]] { return std::nullopt; }
-
+    if (sizeof(T) > _data.size() - _pos) [[unlikely]] { return std::nullopt; }
     return read_raw_unchecked<T>();
   }
 
