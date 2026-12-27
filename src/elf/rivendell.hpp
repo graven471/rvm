@@ -6,8 +6,10 @@
 #include "error.hpp"
 #include <bit>
 #include <fcntl.h>
+#include <optional>
 #include <span>
 #include <string>
+#include <string_view>
 #include <sys/mman.h>
 #include <sys/stat.h>
 #include <unistd.h>
@@ -27,18 +29,14 @@ class Image
 {
 public:
   [[nodiscard]] static Result<Image> load(const std::string &file_name) noexcept;
-  [[nodiscard]] Elf64_Ehdr header() const noexcept;
+  // [[nodiscard]] Elf64_Ehdr header() const noexcept;
   void sections() const noexcept;
 
 private:
   struct Metadata
   {
     std::endian order{ std::endian::native };
-    u64 ph_off{};
-    u64 sh_off{};
-    u16 ph_num{};
-    u16 sh_num{};
-    u16 e_shstrndx{};
+    std::optional<std::string_view> string_table;
   };
 
   Image(Mapping mapping, Metadata metadata) noexcept : _mapping(std::move(mapping)), _metadata(metadata) {}
@@ -46,6 +44,11 @@ private:
 
   [[nodiscard]] Elf64_Shdr read_section_header(usize index) const noexcept;
   [[nodiscard]] std::string_view read_string_table(const Elf64_Shdr &string_hdr) const noexcept;
+
+  [[nodiscard]] Result<> static validate_header(std::span<const u8> data, Elf64_Ehdr &header) noexcept;
+  [[nodiscard]] Result<> static validate_sections(std::span<const u8> data,
+    Elf64_Ehdr header,
+    std::endian order) noexcept;
 
   Mapping _mapping;
   Metadata _metadata{};

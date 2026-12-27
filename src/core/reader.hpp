@@ -2,6 +2,7 @@
 
 #include "common.hpp"
 #include <bit>
+#include <boost/pfr/core.hpp>
 #include <cassert>
 #include <concepts>
 #include <cstddef>
@@ -43,6 +44,12 @@ public:
     _pos += bytes;
   }
 
+  constexpr void seek(usize offset) noexcept
+  {
+    assert(offset <= _data.size());
+    _pos = offset;
+  }
+
   template<ReadableInteger T, std::endian E = std::endian::little>
     requires ValidEndian<E>
   [[nodiscard]] constexpr T read_unchecked() noexcept
@@ -55,6 +62,9 @@ public:
 
     return value;
   }
+
+  template<typename T> [[nodiscard]] constexpr T deserialize(std::endian order) noexcept
+  { return read_value<T>(order); }
 
   template<ReadableInteger T, std::endian E = std::endian::little>
     requires ValidEndian<E>
@@ -69,7 +79,8 @@ public:
   template<ReadableInteger T> [[nodiscard]] constexpr std::optional<T> read_checked(std::endian order) noexcept
   {
     const auto value = read_checked<T, std::endian::native>();
-    return order == std::endian::native ? value : std::byteswap(value);
+    if (!value) { return std::nullopt; }
+    return order == std::endian::native ? value : std::byteswap(*value);
   }
 
   template<ReadableInteger T> [[nodiscard]] constexpr T read_unchecked(std::endian order) noexcept
@@ -101,6 +112,47 @@ public:
   }
 
 private:
+  template<typename T> struct is_std_array : std::false_type
+  {
+  };
+
+  template<typename T, std::size_t N> struct is_std_array<std::array<T, N>> : std::true_type
+  {
+  };
+
+  template<typename T> static constexpr bool is_std_array_v = is_std_array<T>::value;
+
+  template<typename T> [[nodiscard]] constexpr T read_value(std::endian order) noexcept
+  {
+    if constexpr (std::integral<T> && !std::same_as<T, bool>) {
+      return read_unchecked<T>(order);
+
+    } else if constexpr (std::is_enum_v<T>) {
+      using U = std::underlying_type_t<T>;
+      return static_cast<T>(read_value<U>(order));
+
+    } else if constexpr (is_std_array_v<T>) {
+      T arr{};
+
+      for (auto &element : arr) { element = read_value<typename T::value_type>(order); }
+
+      return arr;
+
+    } else if constexpr (std::is_aggregate_v<T> && std::is_class_v<T>) {
+      T obj{};
+
+      boost::pfr::for_each_field(obj, [&](auto &field) {
+        using M = std::remove_cvref_t<decltype(field)>;
+        field = read_value<M>(order);
+      });
+
+      return obj;
+
+    } else {
+      static_assert(false, "Unsupported deserialization type");
+    }
+  }
+
   std::span<const std::byte> _data;
   usize _pos{};
 };

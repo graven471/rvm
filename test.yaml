@@ -1,0 +1,26 @@
+---
+!ELF
+FileHeader:
+  Class: ELFCLASS64
+  Data: ELFDATA2LSB
+  OSABI: 0xAB
+  ABIVersion: 0xCD
+  Type: 0xBEEF
+  Machine: EM_RISCV
+  Entry: 0xFFFFFFFFFFFFFFFF
+  Flags: [EF_RISCV_RVC, EF_RISCV_RVE, EF_RISCV_TSO]
+Sections:
+  - Name: .text
+    Type: SHT_PROGBITS
+    Content: "130000000100ff" # ends mid-instruction
+  - Name: ".text (1)" # duplicate name
+    Type: SHT_PROGBITS
+    Size: 0
+  - Name: .bss
+    Type: SHT_NOBITS
+    Size: 0xFFFFFFFFFFFFFFFF
+    ShOffset: 0xFFFFFFFFFFFF
+  - Name: .wat
+    Type: 0x12345678
+    AddressAlign: 4
+    Content: "00"

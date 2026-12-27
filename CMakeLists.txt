@@ -17,6 +17,7 @@ add_library(rvm_core STATIC
     src/elf/rivendell.cpp
 )
 target_include_directories(rvm_core PUBLIC src)
+target_include_directories(rvm_core PUBLIC external/pfr/include)
 target_compile_features(rvm_core PUBLIC cxx_std_23)
 
 function(rvm_target name)

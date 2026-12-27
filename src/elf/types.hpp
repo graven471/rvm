@@ -85,11 +85,35 @@ enum class ElfType : Elf64_Half {
   HIPROC = 0xFFFF,
 };
 
+enum class Elf64Machine : Elf64_Half {
+  NONE = 0x0000,// No machine
+  MIPS = 0x0008,// MIPS64
+  PARISC = 0x000F,// HP PA-RISC 2.0
+  PPC64 = 0x0015,// PowerPC64
+  S390 = 0x0016,// IBM s390x
+  ALPHA = 0x0029,// DEC Alpha (official)
+  SPARCV9 = 0x002B,// SPARC64
+  IA64 = 0x0032,// Intel Itanium
+  X86_64 = 0x003E,// AMD64 / Intel 64
+  MMIX = 0x0050,// Donald Knuth's MMIX
+  AARCH64 = 0x00B7,// ARM64
+  CUDA = 0x00BE,// NVIDIA CUDA
+  TILEGX = 0x00BF,// Tilera TILE-Gx
+  AMDGPU = 0x00E0,// AMD GPU
+  RISCV = 0x00F3,// RISC-V 64
+  BPF = 0x00F7,// eBPF
+  VE = 0x00FB,// NEC Vector Engine
+  LOONGARCH = 0x0102,// LoongArch64
+  ALPHALEGACY = 0x9026,// DEC Alpha (Linux/GNU)
+};
+
+static_assert(sizeof(Elf64Machine) == sizeof(Elf64_Half));
+
 struct Elf64_Ehdr
 {
   std::array<u8, EI_NIDENT> e_ident{}; /* ELF identification */
   ElfType e_type{}; /* Object file type */
-  Elf64_Half e_machine{}; /* Machine type */
+  Elf64Machine e_machine{}; /* Machine type */
   Elf64_Word e_version{}; /* Object file version */
   Elf64_Addr e_entry{}; /* Entry point address */
   Elf64_Off e_phoff{}; /* program header offset */

@@ -6,9 +6,8 @@
 #include <array>
 #include <bit>
 #include <cassert>
-#include <exception>
 #include <expected>
-#include <print>
+#include <optional>
 #include <span>
 #include <sys/mman.h>
 #include <unistd.h>
@@ -16,23 +15,98 @@
 
 namespace rvm {
 
-Result<Image::Metadata> Image::validate(std::span<const u8> data) noexcept
+[[nodiscard]] Result<> Image::validate_header(std::span<const u8> data, Elf64_Ehdr &header) noexcept
 {
-  if (data.size() < ELF64_HDR_SIZE) { return fail(ErrorCode::InvalidElf); }
-
-  Reader reader{ data };
-
-  const auto ident = reader.read_raw_unchecked<std::array<u8, EI_NIDENT>>();
-
-  if (!std::ranges::equal(std::span{ ident }.first<ELF_MAGIC.size()>(), ELF_MAGIC)) {
+  if (!std::ranges::equal(std::span{ data }.first<ELF_MAGIC.size()>(), ELF_MAGIC)) {
     return fail(ErrorCode::InvalidElfMagic);
   }
 
-  if (std::get<EI_CLASS>(ident) != std::to_underlying(ElfClass::ELF64)) { return fail(ErrorCode::InvalidElfClass); }
+  if (data[EI_CLASS] != std::to_underlying(ElfClass::ELF64)) { return fail(ErrorCode::InvalidElfClass); }
+  if (data[EI_VERSION] != EV_CURRENT) { return fail(ErrorCode::InvalidElfVersion); }
 
-  if (std::get<EI_VERSION>(ident) != EV_CURRENT) { return fail(ErrorCode::InvalidElfVersion); }
+  if (header.e_type == ElfType::NONE) { return fail(ErrorCode::InvalidElfType); }
+  if (header.e_version != EV_CURRENT) { return fail(ErrorCode::InvalidElfVersion); }
+  if (header.e_ehsize != ELF64_HDR_SIZE) { return fail(ErrorCode::InvalidElfHeaderSize); }
 
-  const u8 ei_data = std::get<EI_DATA>(ident);
+  if (header.e_phoff == 0 && header.e_phnum != 0) { return fail(ErrorCode::InvalidProgramHeaderCount); }
+
+  /* size of the each program header != 0 check because segments are optional */
+  if (header.e_phentsize != 0 && header.e_phentsize != ELF64_PHDR_SIZE) {
+    return fail(ErrorCode::InvalidProgramHeaderSize);
+  }
+
+  if (header.e_phoff > data.size() || u64{ header.e_phnum } * header.e_phentsize > data.size() - header.e_phoff) {
+    return fail(ErrorCode::InvalidProgramHeaderOffset);
+  }
+
+  /* what? */
+  if (header.e_shoff == 0 && header.e_shnum != 0) { return fail(ErrorCode::InvalidSectionHeaderCount); }
+
+  /* size of the each section header != 0 because sections are optional */
+  if (header.e_shoff != 0 && header.e_shentsize != ELF64_SECTION_HEADER_SIZE) {
+    return fail(ErrorCode::InvalidSectionHeaderSize);
+  }
+
+  /* (todo): investigate about this */
+  if (header.e_shoff != 0 && header.e_shnum == 0) { return fail(ErrorCode::InvalidSectionHeaderCount); }
+
+  if (header.e_shoff > data.size() || u64{ header.e_shnum } * header.e_shentsize > data.size() - header.e_shoff) {
+    return fail(ErrorCode::SectionHeaderTableOutOfBounds);
+  }
+
+  if (header.e_shstrndx != std::to_underlying(ElfSectionIndex::UNDEF) && header.e_shstrndx >= header.e_shnum) {
+    return fail(ErrorCode::InvalidSectionNameIndex);
+  }
+
+  return {};
+}
+
+[[nodiscard]] Result<> Image::validate_sections(std::span<const u8> data, Elf64_Ehdr header, std::endian order) noexcept
+{
+  if (header.e_shnum != 0 && header.e_shoff == 0) { return fail(ErrorCode::InvalidSectionHeaderCount); }
+  if (header.e_shnum == 0 && header.e_shoff != 0) { return fail(ErrorCode::InvalidSectionHeaderCount); }
+
+  if (header.e_shnum == 0) { return {}; }
+
+  Reader reader{ data.subspan(header.e_shoff, u64{ header.e_shnum } * header.e_shentsize) };
+
+  /* skip SHT_NULL */
+  reader.skip(header.e_shentsize);
+
+  for (usize idx = 1; idx < header.e_shnum; ++idx) {
+    auto sh_type = reader.read_unchecked<Elf64_Word>(order);
+    if (sh_type == std::to_underlying(ElfSectionType::NOBITS)) {
+      reader.seek((idx + 1) * header.e_shentsize);
+      continue;
+    }
+
+    reader.skip(sizeof Elf64_Shdr::sh_flags + sizeof Elf64_Shdr::sh_addr);
+
+    auto offset = reader.read_unchecked<Elf64_Off>(order);
+    auto size = reader.read_unchecked<Elf64_Xword>(order);
+
+    if (offset > data.size() || size > data.size() - offset) { return fail(ErrorCode::SectionOutOfBounds); }
+
+    reader.skip(sizeof Elf64_Shdr::sh_link + sizeof Elf64_Shdr::sh_info);
+
+    /* must needs to be power of two */
+    auto addr_align = reader.read_unchecked<Elf64_Xword>(order);
+    if (addr_align != 0 && !std::has_single_bit(addr_align)) { return fail(ErrorCode::InvalidSectionAlignment); }
+
+    reader.skip(sizeof Elf64_Shdr::sh_entsize);
+  }
+
+  return {};
+}
+
+Result<Image::Metadata> Image::validate(std::span<const u8> data) noexcept
+{
+  Reader reader{ data };
+
+  if (data.size() < ELF64_HDR_SIZE) { return fail(ErrorCode::InvalidElf); }
+
+  /* we need this before header validation to handle endianness */
+  const u8 ei_data = data[EI_DATA];
 
   if (ei_data != std::to_underlying(ElfData::LSB) && ei_data != std::to_underlying(ElfData::MSB)) {
     return fail(ErrorCode::InvalidElf);
@@ -40,58 +114,30 @@ Result<Image::Metadata> Image::validate(std::span<const u8> data) noexcept
 
   const auto order = ei_data == std::to_underlying(ElfData::LSB) ? std::endian::little : std::endian::big;
 
-  /* skip e_type and e_machine */
-  reader.skip(sizeof(Elf64_Half) + sizeof(Elf64_Half));
+  auto header = reader.deserialize<Elf64_Ehdr>(order);
 
-  const auto version = reader.read_unchecked<Elf64_Word>(order);
-  if (version != EV_CURRENT) { return fail(ErrorCode::InvalidElfVersion); }
+  if (auto result = validate_header(data, header); !result) { return std::unexpected(result.error()); }
+  if (auto result = validate_sections(data, header, order); !result) { return std::unexpected(result.error()); }
 
-  /* skip e_entry */
-  reader.skip(sizeof(Elf64_Addr));
+  std::optional<std::string_view> string_table = std::nullopt;
 
-  const auto ph_off = reader.read_unchecked<Elf64_Off>(order);
-  const auto sh_off = reader.read_unchecked<Elf64_Off>(order);
+  if (header.e_shstrndx != std::to_underlying(ElfSectionIndex::UNDEF)) {
+    // read and cache string table
+    reader.seek(header.e_shoff + (u64{ header.e_shentsize } * header.e_shstrndx));
+    auto shstrtab_header = reader.deserialize<Elf64_Shdr>(order);
 
-  /* skip flags */
-  reader.skip(sizeof(Elf64_Word));
+    if (shstrtab_header.sh_type != ElfSectionType::STRTAB) { return fail(ErrorCode::InvalidSectionType); }
 
-  if (reader.read_unchecked<Elf64_Half>(order) != ELF64_HDR_SIZE) { return fail(ErrorCode::InvalidElfHeaderSize); }
+    /* we already validated each section(s) size and offset */
+    auto contents = data.subspan(shstrtab_header.sh_offset, shstrtab_header.sh_size);
 
-  /* size of the each program header */
-  const auto phent_size = reader.read_unchecked<Elf64_Half>(order);
-  if (phent_size != 0 && phent_size != ELF64_PHDR_SIZE) { return fail(ErrorCode::InvalidProgramHeaderSize); }
-
-  /* number of program header entries */
-  const auto ph_num = reader.read_unchecked<Elf64_Half>(order);
-
-  if (ph_off > data.size() || u64{ ph_num } * ELF64_PHDR_SIZE > data.size() - ph_off) {
-    return fail(ErrorCode::InvalidProgramHeaderOffset);
-  }
-
-  /* size of the each section header */
-  const auto sh_entsize = reader.read_unchecked<Elf64_Half>(order);
-  if (sh_off != 0 && sh_entsize != ELF64_SECTION_HEADER_SIZE) { return fail(ErrorCode::InvalidSectionHeaderSize); }
-
-  /* number of section header entries */
-  const auto sh_num = reader.read_unchecked<Elf64_Half>(order);
-
-  if (sh_off > data.size() || u64{ sh_num } * ELF64_SECTION_HEADER_SIZE > data.size() - sh_off) {
-    return fail(ErrorCode::SectionHeaderTableOutOfBounds);
-  }
-
-  const auto shstrndx = reader.read_unchecked<Elf64_Half>(order);
-
-  if (shstrndx != std::to_underlying(ElfSectionIndex::UNDEF) && shstrndx >= sh_num) {
-    return fail(ErrorCode::InvalidSectionNameIndex);
+    // NOLINTNEXTLINE(cppcoreguidelines-pro-type-reinterpret-cast)
+    string_table.emplace(reinterpret_cast<const char *>(contents.data()), contents.size());
   }
 
   return Metadata{
     .order = order,
-    .ph_off = ph_off,
-    .sh_off = sh_off,
-    .ph_num = ph_num,
-    .sh_num = sh_num,
-    .e_shstrndx = shstrndx,
+    .string_table = string_table,
   };
 }
 
@@ -104,102 +150,6 @@ Result<Image> Image::load(const std::string &file_name) noexcept
   if (!metadata) { return std::unexpected(metadata.error()); }
 
   return Image(std::move(*mapping), *metadata);
-}
-
-[[nodiscard]] Elf64_Ehdr Image::header() const noexcept
-{
-  const auto order = _metadata.order;
-  Reader reader{ _mapping.view() };
-
-  return Elf64_Ehdr{
-    .e_ident = reader.read_raw_unchecked<std::array<u8, EI_NIDENT>>(),
-    .e_type = static_cast<ElfType>(reader.read_unchecked<Elf64_Half>(order)),
-    .e_machine = reader.read_unchecked<u16>(order),
-    .e_version = reader.read_unchecked<Elf64_Word>(order),
-    .e_entry = reader.read_unchecked<Elf64_Addr>(order),
-    .e_phoff = reader.read_unchecked<Elf64_Off>(order),
-    .e_shoff = reader.read_unchecked<Elf64_Off>(order),
-    .e_flags = reader.read_unchecked<u32>(order),
-    .e_ehsize = reader.read_unchecked<Elf64_Half>(order),
-    .e_phentsize = reader.read_unchecked<Elf64_Half>(order),
-    .e_phnum = reader.read_unchecked<Elf64_Half>(order),
-    .e_shentsize = reader.read_unchecked<Elf64_Half>(order),
-    .e_shnum = reader.read_unchecked<Elf64_Half>(order),
-    .e_shstrndx = reader.read_unchecked<Elf64_Half>(order),
-  };
-}
-
-[[nodiscard]] Elf64_Shdr Image::read_section_header(usize index) const noexcept
-{
-  assert(index < _metadata.sh_num);
-  const auto order = _metadata.order;
-
-  /* sh_off is the starting offset of section header in file view */
-  auto view =
-    _mapping.view().subspan(_metadata.sh_off + (index * ELF64_SECTION_HEADER_SIZE), ELF64_SECTION_HEADER_SIZE);
-
-  Reader reader{ view };
-
-  return Elf64_Shdr{
-    .sh_name = reader.read_unchecked<Elf64_Word>(order),
-    .sh_type = static_cast<ElfSectionType>(reader.read_unchecked<Elf64_Word>(order)),
-    .sh_flags = reader.read_unchecked<Elf64_Xword>(order),
-    .sh_addr = reader.read_unchecked<Elf64_Addr>(order),
-    .sh_offset = reader.read_unchecked<Elf64_Off>(order),
-    .sh_size = reader.read_unchecked<Elf64_Xword>(order),
-    .sh_link = reader.read_unchecked<Elf64_Word>(order),
-    .sh_info = reader.read_unchecked<Elf64_Word>(order),
-    .sh_addralign = reader.read_unchecked<Elf64_Xword>(order),
-    .sh_entsize = reader.read_unchecked<Elf64_Xword>(order),
-  };
-}
-
-/* (todo): parse and cache this in validate() */
-[[nodiscard]] std::string_view Image::read_string_table(const Elf64_Shdr &string_hdr) const noexcept
-{
-  assert(string_hdr.sh_type == ElfSectionType::STRTAB);
-  if (_metadata.e_shstrndx == 0) { return "CAFEBABE"; }
-
-  if (string_hdr.sh_offset > _mapping.len() || string_hdr.sh_size > _mapping.len() - string_hdr.sh_offset) {
-    return "CAFEBABE";
-  }
-
-  auto data = _mapping.view().subspan(string_hdr.sh_offset, string_hdr.sh_size);
-
-  // NOLINTNEXTLINE(cppcoreguidelines-pro-type-reinterpret-cast)
-  return std::string_view{ reinterpret_cast<const char *>(data.data()), data.size() };
-}
-
-void Image::sections() const noexcept
-{
-  auto view = _mapping.view();
-
-  Elf64_Shdr string_header = read_section_header(_metadata.e_shstrndx);
-  std::string_view string_table = read_string_table(string_header);
-
-  if (string_table == "CAFEBABE") { std::terminate(); }
-
-  for (usize i = 0; i < _metadata.sh_num; ++i) {
-    auto header = read_section_header(i);
-
-    if (header.sh_type != ElfSectionType::NOBITS
-        && (header.sh_offset > view.size() || header.sh_size > view.size() - header.sh_offset)) {
-      // return error
-      std::terminate();
-    }
-
-    auto name = string_table.substr(header.sh_name);
-
-    Section sec = {
-      .index = i,
-      .name = name.substr(0, name.find('\0')),
-      .header = header,
-      .data = header.sh_type == ElfSectionType::NOBITS ? std::span<const u8>{}
-                                                       : view.subspan(header.sh_offset, header.sh_size),
-    };
-
-    std::println("name = {}, attrs = {}", sec.name, sec.header.sh_flags);
-  }
 }
 
 };// namespace rvm

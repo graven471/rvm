@@ -1,20 +1,15 @@
 #include "common.hpp"
-#include "core.hpp"
 #include "elf/rivendell.hpp"
 #include <print>
 
-i32 main()
+i32 main(int argc, const char **argv)
 {
-  auto image = rvm::Image::load("build/debug/rvm");
+  if (argc < 2) { return -1; }
+
+  auto image = rvm::Image::load(argv[1]);
 
   if (!image) {
     std::println(stderr, "{}", image.error());
     return 1;
   }
-
-  auto header = image->header();
-
-  std::println("machine = {}, version = {}", header.e_machine, header.elf_version());
-
-  image->sections();
 }

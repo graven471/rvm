@@ -17,7 +17,8 @@ Checks: "*,
         -misc-non-private-member-variables-in-classes,
         -misc-no-recursion,
         -misc-use-anonymous-namespace,
-        -misc-use-internal-linkage
+        -misc-use-internal-linkage,
+        -cppcoreguidelines-pro-bounds-avoid-unchecked-container-access
 "
 WarningsAsErrors: ''
 HeaderFilterRegex: ''
